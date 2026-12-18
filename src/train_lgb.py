@@ -22,10 +22,10 @@ def read_rows(path):
     )
 
 
-def training_data(path):
+def training_data(path, actions=False):
     rows = read_rows(path)
     active = rows.filter(pl.col("target").max().over("search_id") > 0)
-    return active.sort(KEYS), prepare_history(rows)
+    return active.sort(KEYS), prepare_history(rows, actions)
 
 
 def metric(rows):
@@ -120,12 +120,13 @@ def export(train, history, folder, output, loss):
 def main():
     parser = argparse.ArgumentParser(prog="python src/train_lgb.py")
     parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--past-actions", action="store_true")
     parser.add_argument("--loss", choices=["softmax", "binary"], default="softmax")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--day", type=int, default=4)
     mode.add_argument("--predict", type=Path, metavar="CSV")
     args = parser.parse_args()
-    rows, history = training_data(args.data / "train.csv.gz")
+    rows, history = training_data(args.data / "train.csv.gz", args.past_actions)
     train = add_history(rows, history)
     if args.predict:
         export(train, history, args.data, args.predict, args.loss)
