@@ -117,11 +117,47 @@ def features(rows):
     reference = cols["pr_med"] - 0.5 * np.nan_to_num(cols["u_med"])
     cols["pr_blend"] = abs(log_price - reference)
 
+    text_ranks = {"tlen", "stem_q", "tri_cos", "lat_cos", "edit"}
+    for name in (
+        "tlen",
+        "nt",
+        "stem_q",
+        "tri_cos",
+        "tri_q",
+        "lat_cos",
+        "edit",
+        "part",
+        "numhit",
+        "word_q",
+        "hit",
+        "lstm_q",
+        "t_in_q",
+        "prefix",
+        "start",
+        "lstm_cos",
+        "exact",
+        "lenratio",
+    ):
+        values = cols[name]
+        if name in text_ranks:
+            rank(name, values)
+        cols[name + "_mean"] = mean(values)
+        cols[name + "_delta"] = values - cols[name + "_mean"]
+        best = maximum(values)
+        if name in text_ranks:
+            cols[name + "_max"] = best
+        cols[name + "_best"] = best - values
+
     groups = ["search_id", "price"]
+    titles = ["search_id", "title"]
     repeated = rows.select(
         pl.len().over(groups).alias("price_same"),
         pl.col("pctr").rank(descending=True).over(groups).alias("price_bestp"),
         pl.col("item_age_days").rank().over(groups).alias("price_newest"),
+        pl.len().over(titles).alias("title_same"),
+        pl.col("pctr").rank(descending=True).over(titles).alias("title_bestp"),
+        pl.col("item_age_days").rank().over(titles).alias("title_newest"),
+        pl.col("price").rank().over(titles).alias("title_cheapest"),
         pl.len()
         .over("search_id", "user_logcat_views_7d")
         .alias("user_logcat_views_7d_same"),
@@ -129,9 +165,13 @@ def features(rows):
     for col in repeated:
         cols[col.name] = col.to_numpy()
 
-    weights = np.exp(np.clip(cols["p_z"].astype(np.float32), -4, 6))
-    cols["p_z_wp"] = log_price - mean(weights * log_price) / mean(weights)
-    cols["p_z_abswp"] = abs(cols["p_z_wp"])
+    for key, value in (
+        ("p_z", cols["p_z"].astype(np.float32)),
+        ("match", cols["lat_cos"] * 6),
+    ):
+        weights = np.exp(np.clip(value, -4, 6))
+        cols[key + "_wp"] = log_price - mean(weights * log_price) / mean(weights)
+        cols[key + "_abswp"] = abs(cols[key + "_wp"])
     return pl.DataFrame(
         {name: values.astype(np.float32, copy=False) for name, values in cols.items()}
     )
