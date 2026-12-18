@@ -1,0 +1,125 @@
+import argparse
+from pathlib import Path
+
+import lightgbm as lgb
+import numpy as np
+import polars as pl
+
+from features import features
+from metrics import Eval
+
+KEYS = ["search_id", "item_id"]
+
+
+def read_rows(path, labeled):
+    rows = pl.scan_csv(path, schema_overrides=dict.fromkeys(KEYS, pl.String))
+    if labeled:
+        rows = rows.filter(pl.col("target").max().over("search_id") > 0)
+    return rows.drop("query", "title").sort(KEYS).collect()
+
+
+def metric(rows):
+    return Eval(rows["search_id"].rle_id().to_numpy(), rows["target"].to_numpy())
+
+
+def query_softmax(groups, weights):
+    target = groups.y * weights
+    total = np.add.reduceat(target, groups.st)[groups.g]
+
+    def objective(scores, _):
+        peak = np.maximum.reduceat(scores, groups.st)[groups.g]
+        exp = np.exp(scores - peak)
+        prob = exp / np.add.reduceat(exp, groups.st)[groups.g]
+        grad = total * prob - target
+        hess = total * prob * (1 - prob)
+        return grad, hess
+
+    return objective
+
+
+def fit(rows, loss):
+    groups = metric(rows)
+    x = features(rows)
+    recent = rows["day"].to_numpy() >= 3
+    scale = 1.7 if loss == "softmax" else 1.4
+    weights = np.where(recent, scale, 1.0) / groups.idcg[groups.g]
+    if loss == "softmax":
+        objective = query_softmax(groups, weights)
+        sample_weight = None
+    else:
+        objective = "binary"
+        sample_weight = weights * np.where(groups.y == 3, 3.0, 1.0)
+
+    data = lgb.Dataset(
+        x.to_numpy(), label=groups.y > 0, weight=sample_weight, feature_name=x.columns
+    )
+    params = {
+        "objective": objective,
+        "learning_rate": 0.08 if loss == "softmax" else 0.065,
+        "num_leaves": 15,
+        "min_data_in_leaf": 280,
+        "min_sum_hessian_in_leaf": 9,
+        "lambda_l2": 5,
+        "feature_fraction": 0.73,
+        "bagging_fraction": 0.9,
+        "bagging_freq": 1,
+        "max_bin": 80,
+        "num_threads": 9,
+        "force_col_wise": True,
+        "seed": 324 if loss == "softmax" else 12,
+        "verbosity": -1,
+    }
+    return lgb.train(params, data, num_boost_round=210)
+
+
+def predict(model, rows):
+    x = features(rows).select(model.feature_name())
+    return model.predict(x.to_numpy(), raw_score=True, num_threads=9)
+
+
+def validate(rows, day, loss):
+    train = rows.filter(pl.col("day") < day)
+    valid = rows.filter(pl.col("day") == day)
+    if train.is_empty() or valid.is_empty():
+        raise ValueError(f"Недостаточно данных для проверки на дне {day}")
+    scores = predict(fit(train, loss), valid)
+    evaluation = metric(valid)
+    base = evaluation.score(valid["pctr"].to_numpy())
+    result = evaluation.score(scores)
+    print(f"day {day}, searches {len(result)}")
+    print(f"pctr {base.mean():.8f}, lightgbm ({loss}) {result.mean():.8f}")
+    return result - base
+
+
+def export(train, folder, output, loss):
+    test = read_rows(folder / "test.csv.gz", labeled=False)
+    scores = predict(fit(train, loss), test)
+    sample = pl.read_csv(folder / "sample_submission.csv", columns=KEYS)
+    ranked = test.select(KEYS).with_columns(pl.Series("score", scores))
+    answer = sample.join(
+        ranked, on=KEYS, how="left", validate="1:1", maintain_order="left"
+    )
+    if len(answer) != len(test) or not np.isfinite(answer["score"].to_numpy()).all():
+        raise ValueError("Проверь пары в шаблоне и прогнозы")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    answer.write_csv(output)
+    print(f"{output} ({len(answer)} rows)")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python src/train_lgb.py")
+    parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--loss", choices=["softmax", "binary"], default="softmax")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--day", type=int, default=4)
+    mode.add_argument("--predict", type=Path, metavar="CSV")
+    args = parser.parse_args()
+    train = read_rows(args.data / "train.csv.gz", labeled=True)
+    if args.predict:
+        export(train, args.data, args.predict, args.loss)
+    else:
+        validate(train, args.day, args.loss)
+
+
+if __name__ == "__main__":
+    main()
