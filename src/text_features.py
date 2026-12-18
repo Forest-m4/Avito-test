@@ -4,19 +4,46 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache
 
 import numpy as np
+from rapidfuzz import fuzz
 
 WORDS = re.compile("[a-zа-я]+|[0-9]+")
+CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+ROMANIZED = "a b v g d e e zh z i y k l m n o p r s t u f h c ch sh sh _ i _ e yu ya"
+LATIN = str.maketrans(dict(zip(CYRILLIC, ROMANIZED.split(), strict=True)))
+
+
+def translit(text):
+    return (
+        text.translate(LATIN)
+        .replace("_", "")
+        .replace("ph", "f")
+        .replace("w", "v")
+        .replace("ck", "k")
+        .replace("c", "k")
+        .replace("x", "ks")
+        .replace("y", "i")
+    )
+
+
+def grams(text, size):
+    return {text[i : i + size] for i in range(len(text) - size + 1)}
 
 
 class Tokens:
     def __init__(self, text):
         self.words = WORDS.findall(text)
         self.flat = "".join(self.words)
+        self.spaced = " ".join(self.words)
+        self.latin = translit(self.flat)
         self.unique = set(self.words)
         self.numbers = {w for w in self.unique if w.isdigit()}
         self.parts = {
             "word": self.unique,
             "stem": {w[:4] for w in self.unique},
+            "tri": grams(self.flat, 3),
+            "lat": grams(self.latin, 3),
+            "bi": grams(self.flat, 2),
+            "lstm": {translit(w)[:4] for w in self.unique},
         }
 
 
@@ -46,11 +73,18 @@ def compare(query, title):
         "prefix": bool(a) and b.startswith(a),
         "t_in_q": bool(b) and b in a,
         "pos": b.find(a) if a else -1,
+        "trans_in": bool(q.latin) and q.latin in t.latin,
         "first4": bool(a) and a[:4] == b[:4],
         "first_in": bool(q.words) and q.words[0] in t.unique,
         "last_in": bool(q.words) and q.words[-1] in t.unique,
         "titlefirst": bool(t.words) and t.words[0] in q.unique,
         "lenratio": len(a) / max(1, len(b)),
+        "edit": fuzz.ratio(a, b) if a else 0,
+        "ledit": fuzz.ratio(q.latin, t.latin) if q.latin else 0,
+        "part": fuzz.partial_ratio(a, b) if a else 0,
+        "sort": fuzz.token_sort_ratio(q.spaced, t.spaced) if a else 0,
+        "set": fuzz.token_set_ratio(q.spaced, t.spaced),
+        "start": fuzz.ratio(a, b[: len(a)]) if a else 0,
     }
     for key, left in q.parts.items():
         right = t.parts[key]
