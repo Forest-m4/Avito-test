@@ -1,4 +1,9 @@
-"""Оценка сортировки по pctr на одном дне обучения."""
+"""Сортировка по pctr на одном дне из train.
+
+Из корня проекта (Python 3.12)
+    python -m pip install -r requirements.txt
+    python src/baseline.py --train data/train.csv.gz --day 4
+"""
 
 import argparse
 from pathlib import Path
@@ -26,7 +31,9 @@ def evaluate(path: Path, day: int) -> tuple[int, float]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
     parser.add_argument("--day", type=int, default=4)
     args = parser.parse_args()
