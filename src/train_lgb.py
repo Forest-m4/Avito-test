@@ -6,25 +6,26 @@ import numpy as np
 import polars as pl
 
 from features import features
+from history import add_history, prepare_history
 from metrics import Eval
 
 KEYS = ["search_id", "item_id"]
 
 
-def read_rows(path, labeled):
-    rows = pl.scan_csv(path, schema_overrides=dict.fromkeys(KEYS, pl.String))
-    if labeled:
-        rows = rows.filter(pl.col("target").max().over("search_id") > 0)
-    return (
-        rows.with_columns(
-            pl.col("query", "title")
-            .fill_null("")
-            .str.to_lowercase()
-            .str.replace_all("ё", "е")
-        )
-        .sort(KEYS)
-        .collect()
+def read_rows(path):
+    rows = pl.read_csv(path, schema_overrides=dict.fromkeys(KEYS, pl.String))
+    return rows.with_columns(
+        pl.col("query", "title")
+        .fill_null("")
+        .str.to_lowercase()
+        .str.replace_all("ё", "е")
     )
+
+
+def training_data(path, actions=False):
+    rows = read_rows(path)
+    active = rows.filter(pl.col("target").max().over("search_id") > 0)
+    return active.sort(KEYS), prepare_history(rows, actions)
 
 
 def metric(rows):
@@ -100,8 +101,9 @@ def validate(rows, day, loss):
     return result - base
 
 
-def export(train, folder, output, loss):
-    test = read_rows(folder / "test.csv.gz", labeled=False)
+def export(train, history, folder, output, loss):
+    test = read_rows(folder / "test.csv.gz").sort(KEYS)
+    test = add_history(test, history)
     scores = predict(fit(train, loss), test)
     sample = pl.read_csv(folder / "sample_submission.csv", columns=KEYS)
     ranked = test.select(KEYS).with_columns(pl.Series("score", scores))
@@ -118,14 +120,16 @@ def export(train, folder, output, loss):
 def main():
     parser = argparse.ArgumentParser(prog="python src/train_lgb.py")
     parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--past-actions", action="store_true")
     parser.add_argument("--loss", choices=["softmax", "binary"], default="softmax")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--day", type=int, default=4)
     mode.add_argument("--predict", type=Path, metavar="CSV")
     args = parser.parse_args()
-    train = read_rows(args.data / "train.csv.gz", labeled=True)
+    rows, history = training_data(args.data / "train.csv.gz", args.past_actions)
+    train = add_history(rows, history)
     if args.predict:
-        export(train, args.data, args.predict, args.loss)
+        export(train, history, args.data, args.predict, args.loss)
     else:
         validate(train, args.day, args.loss)
 
