@@ -2,6 +2,7 @@ import numpy as np
 import polars as pl
 
 from metrics import starts
+from text_features import text_features
 
 
 def features(rows):
@@ -28,9 +29,12 @@ def features(rows):
         )
 
     cols = {"size": size, "regime": rows["day"].to_numpy() >= 3}
-    raw = rows.drop("search_id", "item_id", "day", "target", strict=False)
+    raw = rows.drop(
+        "search_id", "item_id", "day", "target", "query", "title", strict=False
+    )
     for col in raw.cast(pl.Float32):
         cols[col.name] = col.to_numpy()
+    cols.update(text_features(rows))
 
     def rank(name, x):
         frame = pl.DataFrame({"g": group, "x": x})

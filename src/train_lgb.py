@@ -15,7 +15,16 @@ def read_rows(path, labeled):
     rows = pl.scan_csv(path, schema_overrides=dict.fromkeys(KEYS, pl.String))
     if labeled:
         rows = rows.filter(pl.col("target").max().over("search_id") > 0)
-    return rows.drop("query", "title").sort(KEYS).collect()
+    return (
+        rows.with_columns(
+            pl.col("query", "title")
+            .fill_null("")
+            .str.to_lowercase()
+            .str.replace_all("ё", "е")
+        )
+        .sort(KEYS)
+        .collect()
+    )
 
 
 def metric(rows):
