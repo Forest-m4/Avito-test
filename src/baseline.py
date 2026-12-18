@@ -1,0 +1,36 @@
+import argparse
+from pathlib import Path
+
+import polars as pl
+
+from metrics import Eval
+
+
+def evaluate(path: Path, day: int) -> tuple[int, float]:
+    rows = (
+        pl.scan_csv(path, schema_overrides={"search_id": pl.String, "item_id": pl.String})
+        .filter(pl.col("day") == day)
+        .select("search_id", "item_id", "pctr", "target")
+        .sort("search_id", "item_id")
+        .collect()
+    )
+    if rows.is_empty():
+        raise ValueError(f"В train нет строк для дня {day}")
+    metric = Eval(rows["search_id"].rle_id().to_numpy(), rows["target"].to_numpy())
+    values = metric.score(rows["pctr"].to_numpy())
+    if not len(values):
+        raise ValueError(f"В день {day} нет выдач с действиями")
+    return len(values), float(values.mean())
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python src/baseline.py")
+    parser.add_argument("--train", type=Path, default=Path("data/train.csv.gz"))
+    parser.add_argument("--day", type=int, default=4)
+    args = parser.parse_args()
+    count, score = evaluate(args.train, args.day)
+    print(f"День {args.day} | Выдач с действиями {count} | NDCG@10 = {score:.8f}")
+
+
+if __name__ == "__main__":
+    main()
