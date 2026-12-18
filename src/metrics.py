@@ -1,16 +1,11 @@
-"""NDCG@10 с линейными весами действий 0, 1 и 3."""
-
 import numpy as np
 
 
 def starts(groups):
-    """Индексы первых строк последовательных выдач."""
     return np.r_[0, np.flatnonzero(groups[1:] != groups[:-1]) + 1]
 
 
 class Eval:
-    """Строки должны быть упорядочены по search_id, затем по item_id."""
-
     def __init__(self, g, y):
         if len(y) == 0 or len(g) != len(y):
             raise ValueError("Нужны непустые группы и метки одинаковой длины")
@@ -27,7 +22,6 @@ class Eval:
         scores = np.asarray(scores, dtype=float)
         if scores.shape != self.y.shape or not np.isfinite(scores).all():
             raise ValueError("Для каждой строки нужен один конечный скор")
-        # Стабильная сортировка сохраняет порядок item_id при одинаковом скоре.
         order = np.lexsort((-scores, self.g))
         return np.add.reduceat(self.y[order] * self.discount, self.st)
 

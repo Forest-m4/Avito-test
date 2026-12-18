@@ -8,7 +8,6 @@ from src.metrics import Eval
 
 class RankingTests(unittest.TestCase):
     def test_linear_contact_gain_and_stable_tie(self):
-        # item_id отсортированы. При равных скорах первым идёт открытие.
         metric = Eval(np.array([0, 0]), np.array([1, 3]))
         expected = (1 + 3 / log2(3)) / (3 + 1 / log2(3))
         self.assertAlmostEqual(metric.score([0.2, 0.2])[0], expected)

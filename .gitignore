@@ -1,4 +1,3 @@
-# Данные, веса и результаты запусков
 /data/
 /outputs/
 *.csv
@@ -11,7 +10,6 @@
 submission-top10.txt
 catboost_info/
 
-# Локальное окружение
 .venv/
 venv/
 .env
