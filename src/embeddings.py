@@ -4,6 +4,7 @@ import torch
 from torch.nn.functional import normalize
 from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
+from context import context_features
 from metrics import starts
 
 E5 = "intfloat/multilingual-e5-small"
@@ -93,7 +94,7 @@ def score_pairs(rows, folder):
     return pl.Series("mm", scores[indices])
 
 
-def semantic_features(rows, folder):
+def semantic_features(rows, folder, basic):
     mm = score_pairs(rows, folder)
     encoder = Encoder(folder / "e5" if (folder / "e5").is_dir() else E5)
     q, query_ids = unique_rows(rows, ["query"])
@@ -102,4 +103,5 @@ def semantic_features(rows, folder):
     titles = encoder.encode(["passage: " + text for text in t["title"]])
     group = rows["search_id"].rle_id().to_numpy()
     scores = similarities(group, queries, query_ids, titles, title_ids)
-    return scores.insert_column(0, mm)
+    scores.insert_column(0, mm)
+    return context_features(group, basic, scores, titles, title_ids)

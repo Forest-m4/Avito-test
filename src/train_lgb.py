@@ -52,7 +52,7 @@ def model_features(rows, model_dir=None):
     if model_dir is not None:
         from embeddings import semantic_features
 
-        x = x.hstack(semantic_features(rows, model_dir))
+        x = x.hstack(semantic_features(rows, model_dir, x))
     return x
 
 
