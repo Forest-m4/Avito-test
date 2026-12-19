@@ -47,9 +47,17 @@ def query_softmax(groups, weights):
     return objective
 
 
-def fit(rows, loss):
-    groups = metric(rows)
+def model_features(rows, model_dir=None):
     x = features(rows)
+    if model_dir is not None:
+        from embeddings import semantic_features
+
+        x = x.hstack(semantic_features(rows, model_dir, x))
+    return x
+
+
+def fit(rows, x, loss):
+    groups = metric(rows)
     recent = rows["day"].to_numpy() >= 3
     scale = 1.7 if loss == "softmax" else 1.4
     weights = np.where(recent, scale, 1.0) / groups.idcg[groups.g]
@@ -82,17 +90,20 @@ def fit(rows, loss):
     return lgb.train(params, data, num_boost_round=210)
 
 
-def predict(model, rows):
-    x = features(rows).select(model.feature_name())
+def predict(model, x):
+    x = x.select(model.feature_name())
     return model.predict(x.to_numpy(), raw_score=True, num_threads=9)
 
 
-def validate(rows, day, loss):
+def validate(rows, day, loss, model_dir=None):
+    rows = rows.filter(pl.col("day") <= day)
     train = rows.filter(pl.col("day") < day)
     valid = rows.filter(pl.col("day") == day)
     if train.is_empty() or valid.is_empty():
         raise ValueError(f"Недостаточно данных для проверки на дне {day}")
-    scores = predict(fit(train, loss), valid)
+    x = model_features(rows, model_dir)
+    model = fit(train, x.filter(rows["day"] < day), loss)
+    scores = predict(model, x.filter(rows["day"] == day))
     evaluation = metric(valid)
     base = evaluation.score(valid["pctr"].to_numpy())
     result = evaluation.score(scores)
@@ -101,10 +112,11 @@ def validate(rows, day, loss):
     return result - base
 
 
-def export(train, history, folder, output, loss):
+def export(train, history, folder, output, loss, model_dir=None):
+    model = fit(train, model_features(train, model_dir), loss)
     test = read_rows(folder / "test.csv.gz").sort(KEYS)
     test = add_history(test, history)
-    scores = predict(fit(train, loss), test)
+    scores = predict(model, model_features(test, model_dir))
     sample = pl.read_csv(folder / "sample_submission.csv", columns=KEYS)
     ranked = test.select(KEYS).with_columns(pl.Series("score", scores))
     answer = sample.join(
@@ -121,6 +133,7 @@ def main():
     parser = argparse.ArgumentParser(prog="python src/train_lgb.py")
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--past-actions", action="store_true")
+    parser.add_argument("--embeddings", action="store_true")
     parser.add_argument("--loss", choices=["softmax", "binary"], default="softmax")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--day", type=int, default=4)
@@ -128,10 +141,11 @@ def main():
     args = parser.parse_args()
     rows, history = training_data(args.data / "train.csv.gz", args.past_actions)
     train = add_history(rows, history)
+    model_dir = args.data if args.embeddings else None
     if args.predict:
-        export(train, history, args.data, args.predict, args.loss)
+        export(train, history, args.data, args.predict, args.loss, model_dir)
     else:
-        validate(train, args.day, args.loss)
+        validate(train, args.day, args.loss, model_dir)
 
 
 if __name__ == "__main__":
