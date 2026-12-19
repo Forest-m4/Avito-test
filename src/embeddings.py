@@ -2,22 +2,25 @@ import numpy as np
 import polars as pl
 import torch
 from torch.nn.functional import normalize
-from transformers import AutoModel, AutoTokenizer
+from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
 
 from metrics import starts
 
 E5 = "intfloat/multilingual-e5-small"
+MINILM = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 
 
 class Encoder:
-    def __init__(self, path):
+    def __init__(self, path, pairs=False):
+        self.pairs = pairs
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.batch_size = 1536 if self.device == "cuda" else 64
         tokenizer = AutoTokenizer.from_pretrained(path)
         self.pad = tokenizer.pad_token_id
         self.tokenizer = tokenizer.backend_tokenizer
         self.tokenizer.enable_truncation(64)
-        self.model = AutoModel.from_pretrained(path, use_safetensors=True).eval()
+        model = AutoModelForSequenceClassification if pairs else AutoModel
+        self.model = model.from_pretrained(path, use_safetensors=True).eval()
         if self.device == "cuda":
             self.model.half()
         self.model.to(self.device)
@@ -25,12 +28,19 @@ class Encoder:
     def forward(self, tokens):
         mask = (tokens != self.pad).long()
         output = self.model(input_ids=tokens, attention_mask=mask)
+        if self.pairs:
+            return output.logits.squeeze(-1).float()
         hidden = output.last_hidden_state.float() * mask.unsqueeze(-1)
         return normalize(hidden.sum(1), dim=1).half()
 
     @torch.inference_mode()
     def encode(self, texts):
-        result = np.empty((len(texts), self.model.config.hidden_size), dtype=np.float16)
+        if self.pairs:
+            result = np.empty(len(texts), dtype=np.float32)
+        else:
+            result = np.empty(
+                (len(texts), self.model.config.hidden_size), dtype=np.float16
+            )
         for start in range(0, len(texts), 30720):
             batch = self.tokenizer.encode_batch(texts[start : start + 30720])
             lengths = np.array([len(item.ids) for item in batch])
@@ -75,11 +85,21 @@ def similarities(group, queries, query_ids, titles, title_ids):
     return pl.DataFrame(scores, schema=["e5", "cent"], orient="row")
 
 
+def score_pairs(rows, folder):
+    path = folder / "mmarco"
+    model = Encoder(path if path.is_dir() else MINILM, pairs=True)
+    pairs, indices = unique_rows(rows, ["query", "title"])
+    scores = model.encode(pairs.rows())
+    return pl.Series("mm", scores[indices])
+
+
 def semantic_features(rows, folder):
+    mm = score_pairs(rows, folder)
     encoder = Encoder(folder / "e5" if (folder / "e5").is_dir() else E5)
     q, query_ids = unique_rows(rows, ["query"])
     t, title_ids = unique_rows(rows, ["title"])
     queries = encoder.encode(["query: " + text for text in q["query"]])
     titles = encoder.encode(["passage: " + text for text in t["title"]])
     group = rows["search_id"].rle_id().to_numpy()
-    return similarities(group, queries, query_ids, titles, title_ids)
+    scores = similarities(group, queries, query_ids, titles, title_ids)
+    return scores.insert_column(0, mm)
