@@ -10,6 +10,11 @@ from history import add_history, prepare_history
 from metrics import Eval
 
 KEYS = ["search_id", "item_id"]
+CONFIGS = {
+    "binary": (12, 15, 210, 0.065, 1.4),
+    "softmax": (324, 15, 210, 0.08, 1.7),
+    "small": (14, 8, 270, 0.08, 1.3),
+}
 
 
 def read_rows(path):
@@ -37,11 +42,12 @@ def query_softmax(groups, weights):
     total = np.add.reduceat(target, groups.st)[groups.g]
 
     def objective(scores, _):
-        peak = np.maximum.reduceat(scores, groups.st)[groups.g]
-        exp = np.exp(scores - peak)
+        if np.max(np.abs(scores)) > 500:
+            scores = scores - np.maximum.reduceat(scores, groups.st)[groups.g]
+        exp = np.exp(scores)
         prob = exp / np.add.reduceat(exp, groups.st)[groups.g]
         grad = total * prob - target
-        hess = total * prob * (1 - prob)
+        hess = prob * (1 - prob) * total
         return grad, hess
 
     return objective
@@ -57,11 +63,11 @@ def model_features(rows, model_dir=None):
 
 
 def fit(rows, x, loss):
+    seed, leaves, rounds, rate, scale = CONFIGS[loss]
     groups = metric(rows)
     recent = rows["day"].to_numpy() >= 3
-    scale = 1.7 if loss == "softmax" else 1.4
     weights = np.where(recent, scale, 1.0) / groups.idcg[groups.g]
-    if loss == "softmax":
+    if loss != "binary":
         objective = query_softmax(groups, weights)
         sample_weight = None
     else:
@@ -73,8 +79,8 @@ def fit(rows, x, loss):
     )
     params = {
         "objective": objective,
-        "learning_rate": 0.08 if loss == "softmax" else 0.065,
-        "num_leaves": 15,
+        "learning_rate": rate,
+        "num_leaves": leaves,
         "min_data_in_leaf": 280,
         "min_sum_hessian_in_leaf": 9,
         "lambda_l2": 5,
@@ -84,15 +90,23 @@ def fit(rows, x, loss):
         "max_bin": 80,
         "num_threads": 9,
         "force_col_wise": True,
-        "seed": 324 if loss == "softmax" else 12,
+        "seed": seed,
         "verbosity": -1,
     }
-    return lgb.train(params, data, num_boost_round=210)
+    return lgb.train(params, data, num_boost_round=rounds)
 
 
 def predict(model, x):
     x = x.select(model.feature_name())
     return model.predict(x.to_numpy(), raw_score=True, num_threads=9)
+
+
+def tree_scores(rows, x, other_x):
+    scores = np.zeros(len(other_x))
+    for name, weight in (("binary", 0.33), ("softmax", 0.44), ("small", 0.23)):
+        model = fit(rows, x, name)
+        scores += weight * predict(model, other_x)
+    return scores
 
 
 def validate(rows, day, loss, model_dir=None):
@@ -138,7 +152,7 @@ def main():
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--past-actions", action="store_true")
     parser.add_argument("--embeddings", action="store_true")
-    parser.add_argument("--loss", choices=["softmax", "binary"], default="softmax")
+    parser.add_argument("--loss", choices=CONFIGS, default="softmax")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--day", type=int, default=4)
     mode.add_argument("--predict", type=Path, metavar="CSV")
