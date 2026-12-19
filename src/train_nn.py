@@ -27,6 +27,7 @@ def load_data(folder, day):
 def main():
     parser = argparse.ArgumentParser(prog="python src/train_nn.py")
     parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--finetune", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--day", type=int, default=4)
     mode.add_argument("--predict", type=Path, metavar="CSV")
@@ -42,7 +43,12 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train, candidate = prepare(rows, x, other, other_x, device)
     del x, other_x
-    scores = rank(train, candidate)
+    if args.finetune:
+        from finetune import finetune
+
+        scores, _ = finetune(train, candidate, rows, other, args.data)
+    else:
+        scores = rank(train, candidate)
     if args.predict:
         write_submission(other, scores, args.data, args.predict)
     else:
