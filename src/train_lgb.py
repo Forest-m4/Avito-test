@@ -117,6 +117,10 @@ def export(train, history, folder, output, loss, model_dir=None):
     test = read_rows(folder / "test.csv.gz").sort(KEYS)
     test = add_history(test, history)
     scores = predict(model, model_features(test, model_dir))
+    write_submission(test, scores, folder, output)
+
+
+def write_submission(test, scores, folder, output):
     sample = pl.read_csv(folder / "sample_submission.csv", columns=KEYS)
     ranked = test.select(KEYS).with_columns(pl.Series("score", scores))
     answer = sample.join(
