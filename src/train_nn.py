@@ -3,7 +3,7 @@ from pathlib import Path
 
 import polars as pl
 
-from history import add_history
+from history import history_features
 from train_lgb import KEYS, model_features, read_rows, training_data, write_submission
 
 
@@ -15,12 +15,12 @@ def load_data(folder, day):
         if not mask.any() or mask.all():
             raise ValueError(f"Недостаточно данных для проверки на дне {day}")
 
-    x = model_features(add_history(rows, history), folder)
+    x = model_features(rows, folder).hstack(history_features(rows, history))
     if day is not None:
         return rows.filter(mask), x.filter(mask), rows.filter(~mask), x.filter(~mask)
 
     test = read_rows(folder / "test.csv.gz").sort(KEYS)
-    test_x = model_features(add_history(test, history), folder)
+    test_x = model_features(test, folder).hstack(history_features(test, history))
     return rows, x, test, test_x
 
 

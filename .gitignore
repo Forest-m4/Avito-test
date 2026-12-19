@@ -8,7 +8,6 @@
 *.safetensors
 *.pt
 submission-top10.txt
-catboost_info/
 
 .venv/
 venv/

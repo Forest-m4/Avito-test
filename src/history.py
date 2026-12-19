@@ -78,11 +78,15 @@ def daily_features(rows, history):
     return rows.drop(FIELDS)
 
 
-def add_history(rows, history):
+def history_features(rows, history):
     keys = rows.select(FIELDS).with_row_index()
     if keys["day"].min() > history["day"].max() + 1:
         parts = [keys]
     else:
         parts = keys.partition_by("day")
     result = pl.concat([daily_features(part, history) for part in parts])
-    return rows.hstack(result.sort("index").drop("index").cast(pl.Float32))
+    return result.sort("index").drop("index").cast(pl.Float32)
+
+
+def add_history(rows, history):
+    return rows.hstack(history_features(rows, history))
