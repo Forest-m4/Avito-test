@@ -71,7 +71,7 @@ def compare(query, title):
         "extra": len(t.unique - q.unique),
         "exact": bool(a) and a == b,
         "prefix": bool(a) and b.startswith(a),
-        "t_in_q": bool(b) and b in a,
+        "t_in_q": b in a,
         "pos": b.find(a) if a else -1,
         "trans_in": bool(q.latin) and q.latin in t.latin,
         "first4": bool(a) and a[:4] == b[:4],
