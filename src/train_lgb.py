@@ -135,7 +135,11 @@ def export(train, history, folder, output, loss, model_dir=None):
 
 
 def write_submission(test, scores, folder, output):
-    sample = pl.read_csv(folder / "sample_submission.csv", columns=KEYS)
+    sample = pl.read_csv(
+        folder / "sample_submission.csv",
+        columns=KEYS,
+        schema_overrides=dict.fromkeys(KEYS, pl.String),
+    )
     ranked = test.select(KEYS).with_columns(pl.Series("score", scores))
     answer = sample.join(
         ranked, on=KEYS, how="left", validate="1:1", maintain_order="left"
